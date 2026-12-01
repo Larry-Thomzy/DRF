@@ -16,6 +16,12 @@ Classes depending on other classes. Instead of one class
 creating its own dependency the spring container supplies it, 
 Usually through the constructor...This is called Dependency Injection
 
+Examples:
+* Spring web: Building REST APIs
+* Spring Data JPA - Database Operations and ORM
+* Postgresql Driver - Connecting Postgresql
+* Flyway Migration - Managing Databases
+
 We would also be looking at Database Integration with Spring Data JPA
 "JPA" (Jakarta Persistence API)
 'Jakarta EE is an open-source collection of standard Java specifications and APIs. Its used to build web, cloud, an enterprise server applications on top of standard Java
@@ -35,3 +41,17 @@ Build tools Manages dependencies, compiles code, run tests,
 
 We have MAVEN & GRADLE
 We will work with MAVEN
+
+We have to install Maven to make use of it
+FOR MAC: Open terminal and run 'brew Update', then 'brew install maven'
+
+FOR WINDOWS: Open browser, search for chocolatey.org, download chocolatey package then proceed to terminal and run 'choco install maven'
+
+FOR LINUX: open terminal and run 'sudo dnf install maven'
+
+Once that is done run 'mvn -version' to verify the version of maven
+
+NOTE: To run your springboot application
+FOR LINUX & MAC: ./mvnw spring-boot:run
+FOR WINDOWS: mvnw.cmd spring-boot:run
+

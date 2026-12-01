@@ -1,0 +1,716 @@
+# TOPIC 14.6 — BUILDING A USER LOGIN API
+
+**Course:** Django REST Framework — eCommerce Backend Development 
+**Phase:** Authentication and User Management 
+**Technology:** Django + Django REST Framework 
+**Project:** eCommerce Backend
+
+---
+
+## 1. INTRODUCTION
+
+In Topic 14.5, we implemented a registration API that allows new customers to create accounts.
+
+Now we need to allow registered users to log into their accounts.
+
+Login is the process of verifying a user's credentials and establishing an authenticated session.
+
+For our eCommerce application, users should be able to log in using:
+
+- Username or email address
+- Password
+
+When a user submits their login credentials, our backend should:
+
+1. Receive the login information.
+2. Identify the user using their username or email.
+3. Verify the submitted password.
+4. Authenticate the user.
+5. Establish an authenticated session.
+6. Return a successful response without exposing the password.
+
+## 2. UNDERSTANDING THE LOGIN REQUEST
+
+Our login endpoint will be:
+
+```http
+POST /api/auth/login/
+```
+
+Example request:
+
+```json
+{
+    "identifier": "larry",
+    "password": "LarrySecure123!"
+}
+```
+
+The `identifier` field accepts either a username or an email address.
+
+A successful response:
+
+```json
+{
+    "message": "Login successful.",
+    "user": {
+        "id": 1,
+        "username": "larry",
+        "email": "larry@example.com"
+    }
+}
+```
+
+Notice that the password is not returned.
+
+### Why do we use POST?
+
+Login credentials are submitted as request data.
+
+We use POST because we are submitting sensitive information to establish an authenticated session.
+
+We should not put passwords in URL query parameters.
+
+## 3. UNDERSTANDING THE COMPONENTS
+
+| Component | Responsibility |
+|---|---|
+| Login serializer | Validates login credentials. |
+| `authenticate()` | Checks whether the credentials are valid. |
+| Login view | Handles the login request and response. |
+| `login()` | Establishes the authenticated session. |
+| URL | Connects the endpoint to the view. |
+
+### 3.1 Understanding `authenticate()`
+
+Django provides an authentication function:
+
+```python
+from django.contrib.auth import authenticate
+```
+
+It checks whether the supplied credentials belong to a valid user.
+
+Example:
+
+```python
+user = authenticate(
+    username="larry",
+    password="LarrySecure123!"
+)
+```
+
+If the credentials are correct, Django returns the authenticated user object.
+
+If they are incorrect, it returns:
+
+```python
+None
+```
+
+Important: Django's default authentication backend uses the username field. We will therefore resolve an email address to its associated username before calling `authenticate()`.
+
+### 3.2 Understanding `login()`
+
+Django also provides:
+
+```python
+from django.contrib.auth import login
+```
+
+Unlike `authenticate()`, which verifies credentials, `login()` establishes an authenticated session for the user.
+
+The distinction:
+
+| Function | Responsibility |
+|---|---|
+| `authenticate()` | Verifies credentials. |
+| `login()` | Establishes the user's session. |
+
+Our implementation will use both.
+
+---
+
+# 4. PRACTICAL IMPLEMENTATION
+
+## STEP 1 — CREATE THE LOGIN SERIALIZER
+
+We already created:
+
+```text
+accounts/serializers.py
+```
+
+Open the existing file.
+
+**Do not delete your UserRegistrationSerializer.**
+
+Add the following imports if they are not already present:
+
+```python
+from django.contrib.auth import authenticate, get_user_model
+from rest_framework import serializers
+```
+
+You may already have `get_user_model` and `serializers` imported from Topic 14.5. Avoid duplicate imports.
+
+Retrieve the configured user model:
+
+```python
+User = get_user_model()
+```
+
+Now add the login serializer below your existing registration serializer:
+
+```python
+class LoginSerializer(serializers.Serializer):
+
+    identifier = serializers.CharField(required=True)
+
+    password = serializers.CharField(
+        write_only=True,
+        required=True,
+        trim_whitespace=False
+    )
+
+    def validate(self, attrs):
+
+        identifier = attrs.get('identifier')
+        password = attrs.get('password')
+
+        username = None
+
+        if '@' in identifier:
+
+            matching_users = User.objects.filter(
+                email__iexact=identifier
+            )
+
+            if matching_users.count() == 1:
+                username = matching_users.first().get_username()
+
+        else:
+            username = identifier
+
+        user = None
+
+        if username is not None:
+            user = authenticate(
+                request=self.context.get('request'),
+                username=username,
+                password=password
+            )
+
+        if user is None:
+            raise serializers.ValidationError(
+                {
+                    "detail": "Invalid username/email or password."
+                }
+            )
+
+        attrs['user'] = user
+
+        return attrs
+```
+
+## STEP 2 — UNDERSTANDING THE LOGIN SERIALIZER
+
+### A. The identifier field
+
+```python
+identifier = serializers.CharField(required=True)
+```
+
+This field accepts either a username or an email address.
+
+For example:
+
+```json
+{
+    "identifier": "larry",
+    "password": "LarrySecure123!"
+}
+```
+
+Or:
+
+```json
+{
+    "identifier": "larry@example.com",
+    "password": "LarrySecure123!"
+}
+```
+
+### B. The password field
+
+```python
+password = serializers.CharField(
+    write_only=True,
+    required=True,
+    trim_whitespace=False
+)
+```
+
+`write_only=True` prevents the password from appearing in serialized output.
+
+`trim_whitespace=False` ensures that Django receives the exact password supplied rather than silently removing spaces.
+
+### C. The `validate()` method
+
+```python
+def validate(self, attrs):
+```
+
+Unlike `validate_email()` or `validate_password()`, which validate individual fields, `validate()` allows us to validate multiple fields together.
+
+We need both the identifier and password to authenticate a user.
+
+### D. Checking whether the identifier is an email
+
+```python
+if '@' in identifier:
+```
+
+If the identifier contains `@`, we treat it as an email address.
+
+We search for a matching user:
+
+```python
+matching_users = User.objects.filter(
+    email__iexact=identifier
+)
+```
+
+We require exactly one matching user before proceeding.
+
+If it is a username, we use it directly.
+
+### E. Authenticating the user
+
+```python
+user = authenticate(
+    request=self.context.get('request'),
+    username=username,
+    password=password
+)
+```
+
+Django checks the supplied credentials against its authentication system.
+
+A successful authentication returns a user object.
+
+An unsuccessful authentication returns `None`.
+
+### F. Rejecting invalid credentials
+
+```python
+if user is None:
+    raise serializers.ValidationError(
+        {
+            "detail": "Invalid username/email or password."
+        }
+    )
+```
+
+We deliberately use one generic error message.
+
+This avoids revealing whether a particular username or email exists.
+
+### G. Returning the authenticated user
+
+```python
+attrs['user'] = user
+
+return attrs
+```
+
+We attach the authenticated user object to the validated data.
+
+Our login view will retrieve this object and establish the session.
+
+---
+
+## STEP 3 — CREATE THE LOGIN VIEW
+
+Open:
+
+```text
+accounts/views.py
+```
+
+Add these imports if they are not already present:
+
+```python
+from django.contrib.auth import login
+
+from rest_framework.decorators import (
+    api_view,
+    permission_classes
+)
+
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework import status
+
+from .serializers import LoginSerializer
+```
+
+Keep your existing registration imports and `register_user` view.
+
+Now add:
+
+```python
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def login_user(request):
+
+    serializer = LoginSerializer(
+        data=request.data,
+        context={'request': request}
+    )
+
+    if serializer.is_valid():
+
+        user = serializer.validated_data['user']
+
+        login(request._request, user)
+
+        return Response(
+            {
+                "message": "Login successful.",
+                "user": {
+                    "id": user.id,
+                    "username": user.username,
+                    "email": user.email
+                }
+            },
+            status=status.HTTP_200_OK
+        )
+
+    return Response(
+        serializer.errors,
+        status=status.HTTP_400_BAD_REQUEST
+    )
+```
+
+## STEP 4 — UNDERSTANDING THE LOGIN VIEW
+
+### A. POST method
+
+```python
+@api_view(['POST'])
+```
+
+Login requires POST because the client submits credentials.
+
+### B. Public access
+
+```python
+@permission_classes([AllowAny])
+```
+
+A user cannot be required to authenticate before accessing the login endpoint.
+
+Therefore, we use `AllowAny`.
+
+### C. Initializing the serializer
+
+```python
+serializer = LoginSerializer(
+    data=request.data,
+    context={'request': request}
+)
+```
+
+We pass two things:
+
+- `data=request.data`: the credentials submitted by the client.
+- `context={'request': request}`: makes the request available to the serializer.
+
+### D. Validating the credentials
+
+```python
+if serializer.is_valid():
+```
+
+This executes the serializer's validation logic.
+
+If authentication fails, the serializer returns validation errors.
+
+### E. Retrieving the user
+
+```python
+user = serializer.validated_data['user']
+```
+
+We retrieve the authenticated user returned by our serializer.
+
+### F. Establishing the session
+
+```python
+login(request._request, user)
+```
+
+This is where Django establishes the authenticated session.
+
+`request._request` accesses the underlying Django HTTP request wrapped by DRF.
+
+Django uses this request to associate the user with a session.
+
+The session is subsequently identified through a session cookie.
+
+### G. Returning a successful response
+
+```python
+status=status.HTTP_200_OK
+```
+
+HTTP 200 means the login request was successful.
+
+We return basic user information, not the password.
+
+---
+
+## STEP 5 — ADD THE LOGIN URL
+
+Open:
+
+```text
+accounts/urls.py
+```
+
+Your existing registration route should remain.
+
+Update the file:
+
+```python
+from django.urls import path
+from .views import register_user, login_user
+
+urlpatterns = [
+    path('register/', register_user, name='register'),
+    path('login/', login_user, name='login'),
+]
+```
+
+Our login endpoint is now:
+
+```text
+http://127.0.0.1:8000/api/auth/login/
+```
+
+---
+
+# 5. TESTING THE LOGIN API
+
+Start your development server:
+
+```bash
+python manage.py runserver
+```
+
+Open:
+
+```text
+http://127.0.0.1:8000/api/auth/login/
+```
+
+### TEST 1 — Login using a username
+
+Submit:
+
+```json
+{
+    "identifier": "larry",
+    "password": "LarrySecure123!"
+}
+```
+
+Expected response:
+
+```json
+{
+    "message": "Login successful.",
+    "user": {
+        "id": 1,
+        "username": "larry",
+        "email": "larry@example.com"
+    }
+}
+```
+
+The ID will depend on your database.
+
+### TEST 2 — Login using an email address
+
+Submit:
+
+```json
+{
+    "identifier": "larry@example.com",
+    "password": "LarrySecure123!"
+}
+```
+
+Expected result:
+
+The user should successfully authenticate.
+
+### TEST 3 — Incorrect password
+
+Submit:
+
+```json
+{
+    "identifier": "larry",
+    "password": "wrongpassword"
+}
+```
+
+Expected response:
+
+```json
+{
+    "detail": "Invalid username/email or password."
+}
+```
+
+HTTP status: `400 Bad Request`.
+
+### TEST 4 — Incorrect username
+
+Submit:
+
+```json
+{
+    "identifier": "unknownuser",
+    "password": "LarrySecure123!"
+}
+```
+
+Expected result:
+
+The same generic invalid-credentials error.
+
+### TEST 5 — Missing password
+
+Submit:
+
+```json
+{
+    "identifier": "larry"
+}
+```
+
+Expected result:
+
+HTTP 400 with a password-required validation error.
+
+### TEST 6 — Missing identifier
+
+Submit:
+
+```json
+{
+    "password": "LarrySecure123!"
+}
+```
+
+Expected result:
+
+HTTP 400 with an identifier-required validation error.
+
+---
+
+# 6. UNDERSTANDING SESSION AUTHENTICATION
+
+Our login implementation uses Django sessions.
+
+When a user logs in:
+
+1. Django verifies the credentials.
+2. Django creates or updates the session.
+3. Django sends a session cookie to the client.
+4. The client stores the cookie.
+5. Subsequent requests can use that cookie to identify the authenticated user.
+
+For example, when the user accesses a protected endpoint, DRF's SessionAuthentication can identify the user through the session cookie.
+
+### Important distinction
+
+Our login API does not return a JWT token.
+
+It establishes a session instead.
+
+| Session authentication | JWT authentication |
+|---|---|
+| Uses a server-side session. | Uses signed tokens. |
+| Client sends a session cookie. | Client sends an access token, usually in the Authorization header. |
+| Django maintains session state. | Token validation does not require a server-side session lookup. |
+| We are implementing this now. | We will implement this in Topic 14.8. |
+
+For testing, use a browser session or an API client with cookie storage enabled. If the client does not retain the session cookie, subsequent requests will not automatically remain authenticated.
+
+---
+
+# 7. IMPORTANT SECURITY CONSIDERATIONS
+
+1. Never return raw passwords.
+2. Never store raw passwords in the database.
+3. Use Django's `authenticate()` rather than manually comparing password strings.
+4. Return generic errors for invalid credentials.
+5. Use HTTPS in production to protect credentials and session cookies in transit.
+6. Configure secure session-cookie settings for production.
+7. Apply appropriate login rate limiting to reduce brute-force attempts.
+8. Email-based login requires unambiguous email addresses.
+
+---
+
+# 8. IMPORTANT TAKEAWAYS
+
+1. Login verifies an existing user's credentials.
+2. `authenticate()` verifies credentials.
+3. `login()` establishes an authenticated session.
+4. `AllowAny` permits unauthenticated users to access the login endpoint.
+5. Serializers validate submitted credentials.
+6. The same login endpoint can accept usernames or email addresses.
+7. Django's session mechanism allows subsequent requests to recognize authenticated users.
+8. Session authentication and JWT authentication are different mechanisms.
+
+---
+
+# 9. PRACTICAL EXERCISES
+
+### Exercise 1
+Test login using a username.
+
+### Exercise 2
+Test login using an email address.
+
+### Exercise 3
+Test an incorrect password.
+
+### Exercise 4
+Test a username that does not exist.
+
+### Exercise 5
+Log in successfully, then access a protected product endpoint using the same browser session.
+
+Observe whether DRF recognizes the authenticated user.
+
+---
+
+## NEXT TOPIC
+
+**Topic 14.7 — Building a Logout API**
+
+We will implement:
+
+- Logout view.
+- Django's `logout()` function.
+- Clearing the authenticated session.
+- Logout URL.
+- Testing session invalidation.
+- Verifying that protected endpoints reject the logged-out user.
+
+After logout, we will progress to JWT authentication.
