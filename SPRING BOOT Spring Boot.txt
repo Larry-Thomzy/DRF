@@ -21,6 +21,8 @@ Examples:
 * Spring Data JPA - Database Operations and ORM
 * Postgresql Driver - Connecting Postgresql
 * Flyway Migration - Managing Databases
+* Spring Security - Authentication & Authorization
+* Validation - Validating incoming API requests
 
 We would also be looking at Database Integration with Spring Data JPA
 "JPA" (Jakarta Persistence API)

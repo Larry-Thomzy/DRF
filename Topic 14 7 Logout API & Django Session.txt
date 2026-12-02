@@ -1,0 +1,799 @@
+# Topic 14.7 — Logout API and Django Session Management
+
+## 1. Learning Objectives
+
+By the end of this lesson, you should understand:
+
+- What logout means in web authentication.
+- What a session is and why web applications need it.
+- How Django creates and manages authenticated sessions.
+- How session cookies work.
+- How Django identifies authenticated users across requests.
+- How to terminate a session using Django's `logout()` function.
+- How session expiration works.
+- How to configure session duration and browser-close behavior.
+- How to implement and test a Logout API.
+
+---
+
+# PART A — UNDERSTANDING SESSIONS
+
+## 2. What Is a Session?
+
+A session is a mechanism that allows a web application to remember a user's identity and state across multiple HTTP requests.
+
+To understand why sessions are necessary, we need to understand something about HTTP.
+
+### HTTP Is Stateless
+
+HTTP is a stateless protocol.
+
+This means that every HTTP request is independent. The server does not automatically remember the previous request.
+
+Imagine this:
+
+1. Larry logs into an eCommerce application.
+2. The server verifies his credentials.
+3. Larry requests his profile.
+4. The server receives another request.
+
+Without a mechanism for maintaining authentication state, the server would not automatically know that the person making the second request is the same user who logged in earlier.
+
+**Sessions solve this problem.**
+
+They allow Django to maintain information about a user between requests.
+
+## 3. How Django Sessions Work
+
+Let's use our eCommerce application as an example.
+
+### Step 1: User logs in
+
+The user sends their credentials:
+
+```json
+{
+    "identifier": "larry",
+    "password": "LarrySecure123!"
+}
+```
+
+Our Login API verifies those credentials using:
+
+```python
+user = authenticate(
+    request=request,
+    username=username,
+    password=password
+)
+```
+
+If authentication succeeds, we call:
+
+```python
+login(request._request, user)
+```
+
+### Step 2: Django establishes an authenticated session
+
+Django establishes a session and associates the user's authentication information with it.
+
+It generates a session identifier and sends the browser a cookie, usually named:
+
+```text
+sessionid
+```
+
+An illustrative cookie might look like:
+
+```text
+sessionid=abc123xyz456
+```
+
+This is an example, not an actual session ID.
+
+**Important:** The browser receives the session identifier, not the user's password or the complete session data.
+
+### Step 3: Browser stores the session cookie
+
+The browser stores the cookie.
+
+When the browser makes subsequent requests to the same application, it automatically includes the cookie, provided the cookie's domain, path, security and expiry rules allow it.
+
+For example:
+
+```http
+GET /api/products/
+```
+
+The browser sends the session cookie along with the request.
+
+### Step 4: Django identifies the user
+
+When Django receives the request:
+
+1. Session middleware reads the session cookie.
+2. Django uses the session identifier to retrieve the corresponding session data.
+3. Authentication middleware uses the authentication information stored in that session to identify the user.
+4. Django makes the authenticated user available through `request.user`.
+
+For example:
+
+```python
+request.user
+```
+
+can now represent Larry's authenticated User object.
+
+### Step 5: User accesses protected endpoints
+
+Suppose we have this endpoint:
+
+```python
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def my_profile(request):
+
+    return Response({
+        "username": request.user.username
+    })
+```
+
+DRF checks whether the request is authenticated.
+
+If the session is valid, access is granted.
+
+If the request is not authenticated, access is denied.
+
+### Step 6: User logs out
+
+Our Logout API will call:
+
+```python
+logout(request._request)
+```
+
+Django clears the authentication information and flushes the session.
+
+The previous session can no longer authenticate the user.
+
+The user must log in again to establish another authenticated session.
+
+---
+
+## 4. Session Authentication Architecture
+
+```text
+              LOGIN
+                |
+                v
+       User submits credentials
+                |
+                v
+       authenticate() verifies
+          the credentials
+                |
+                v
+       login() establishes session
+                |
+                v
+       Django generates session ID
+                |
+                v
+       Browser receives session cookie
+                |
+                v
+       Browser stores session cookie
+                |
+                v
+       Subsequent requests include cookie
+                |
+                v
+       Django retrieves session data
+                |
+                v
+       Django identifies request.user
+                |
+                v
+       IsAuthenticated checks access
+                |
+                v
+       User accesses protected resource
+                |
+                v
+              LOGOUT
+                |
+                v
+       logout() terminates session
+```
+
+## 5. Where Are Sessions Stored?
+
+By default, Django uses database-backed sessions.
+
+The session records are stored in a database table called:
+
+```text
+django_session
+```
+
+You can inspect the table using your database management tool.
+
+Django also supports other session backends:
+
+| Backend | Description |
+|---|---|
+| Database-backed | Stores session data in the database |
+| Cache-backed | Stores session data in a cache |
+| File-based | Stores session data in files |
+| Cookie-based | Stores signed session data in the browser cookie |
+
+The database-backed session engine is the default in a standard Django project.
+
+You can confirm your configuration in `settings.py`:
+
+```python
+SESSION_ENGINE = 'django.contrib.sessions.backends.db'
+```
+
+---
+
+# PART B — SESSION EXPIRATION AND CONFIGURATION
+
+## 6. Does a Session Only Terminate When a User Logs Out?
+
+No.
+
+A session can terminate automatically even when the user never clicks Logout.
+
+Django provides session expiration settings that determine how long a session remains valid.
+
+There are several situations that can end or invalidate a session:
+
+| Situation | What happens |
+|---|---|
+| User clicks Logout | Django terminates the current session |
+| Session expires | The session becomes invalid |
+| Browser cookies are cleared | The browser loses its session identifier |
+| Session is deleted server-side | The session can no longer authenticate the user |
+| Session is flushed | Existing session data and authentication information are cleared |
+
+**Important distinction:** Closing a browser does not automatically terminate every session. That depends on the cookie configuration.
+
+## 7. Django's Default Session Duration
+
+Django's default setting is:
+
+```python
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 14
+```
+
+Let's break down the calculation:
+
+```text
+60 seconds = 1 minute
+
+60 * 60 = 1 hour
+
+60 * 60 * 24 = 1 day
+
+60 * 60 * 24 * 14 = 14 days
+```
+
+<badge color="success">Default duration: 14 days</badge>
+
+This determines the age of the session cookie in seconds.
+
+For example, if you want a session to last 30 minutes:
+
+```python
+SESSION_COOKIE_AGE = 60 * 30
+```
+
+## 8. Important Django Session Settings
+
+These settings are configured inside:
+
+```text
+ecommerce/settings.py
+```
+
+### A. SESSION_COOKIE_AGE
+
+Controls the session cookie's maximum age in seconds.
+
+Example:
+
+```python
+SESSION_COOKIE_AGE = 60 * 30
+```
+
+This configures a 30-minute session cookie lifetime.
+
+### B. SESSION_EXPIRE_AT_BROWSER_CLOSE
+
+Controls whether Django instructs the browser to treat the session cookie as a browser-session cookie.
+
+```python
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+```
+
+When enabled, the browser is instructed to expire the cookie when its browser session ends.
+
+When disabled:
+
+```python
+SESSION_EXPIRE_AT_BROWSER_CLOSE = False
+```
+
+Django uses the configured cookie age rather than requiring the browser to close.
+
+Note: Browser session restoration can sometimes preserve session cookies after reopening.
+
+### C. SESSION_SAVE_EVERY_REQUEST
+
+Controls whether Django saves the session on every request.
+
+```python
+SESSION_SAVE_EVERY_REQUEST = True
+```
+
+When enabled, Django saves the session and refreshes its expiry on each request that reaches the session middleware.
+
+This can keep an active user's session alive beyond the original expiration time.
+
+When disabled:
+
+```python
+SESSION_SAVE_EVERY_REQUEST = False
+```
+
+Django does not automatically save the session on every request.
+
+### D. SESSION_COOKIE_SECURE
+
+Controls whether the session cookie is sent only over HTTPS.
+
+```python
+SESSION_COOKIE_SECURE = True
+```
+
+This should be enabled in production when the application is served over HTTPS.
+
+For local HTTP development, it is commonly left disabled.
+
+### E. SESSION_COOKIE_HTTPONLY
+
+Controls whether JavaScript can access the session cookie.
+
+```python
+SESSION_COOKIE_HTTPONLY = True
+```
+
+This helps prevent client-side JavaScript from reading the session cookie.
+
+It is enabled by default in Django.
+
+### F. SESSION_COOKIE_SAMESITE
+
+Controls when the browser sends the session cookie in cross-site requests.
+
+Example:
+
+```python
+SESSION_COOKIE_SAMESITE = 'Lax'
+```
+
+This provides a useful CSRF-related restriction for many applications.
+
+The available common values are:
+
+- `Strict`
+- `Lax`
+- `None`
+
+Using `None` requires `SESSION_COOKIE_SECURE = True` in modern browsers.
+
+## 9. Practical Session Configuration Example
+
+For learning purposes, suppose we want:
+
+- A 30-minute session lifetime.
+- The session cookie to survive normal browser closure.
+- No automatic expiry extension on every request.
+
+We can configure:
+
+```python
+SESSION_COOKIE_AGE = 60 * 30
+
+SESSION_EXPIRE_AT_BROWSER_CLOSE = False
+
+SESSION_SAVE_EVERY_REQUEST = False
+```
+
+For a production application, cookie security and CSRF configuration must also be considered.
+
+**Important technical distinction:** Cookie expiration and server-side session expiration are related but not identical. Django checks whether the session is valid on the server. Having a cookie in the browser does not guarantee that the corresponding session still exists or is valid.
+
+## 10. Example: Session Expiration in an eCommerce Application
+
+Imagine Larry logs into an eCommerce application at 9:00 AM.
+
+Suppose the configured session duration is 30 minutes.
+
+| Time | Activity | Session status |
+|---|---|---|
+| 9:00 AM | User logs in | Active |
+| 9:10 AM | Browses products | Active |
+| 9:20 AM | Adds products to cart | Active |
+| 9:30 AM | Original expiry time | Expires if not extended |
+| 9:35 AM | Attempts to access profile | Must authenticate again |
+
+If `SESSION_SAVE_EVERY_REQUEST = True`, activity that reaches the session middleware can refresh the expiry.
+
+Therefore, the session may remain valid beyond 9:30 AM.
+
+---
+
+# PART C — IMPLEMENTING THE LOGOUT API
+
+## 11. What Is Logout?
+
+Logout is the process of ending an authenticated user's session.
+
+Remember our Login API:
+
+```python
+login(request._request, user)
+```
+
+Django uses this function to establish an authenticated session.
+
+When the user logs out, we need to terminate that session.
+
+Django provides a built-in function:
+
+```python
+logout(request)
+```
+
+This function:
+
+1. Clears the authenticated user's session data.
+2. Removes the authentication information from that session.
+3. Flushes the session so the previous session can no longer authenticate the user.
+
+**Important:** This implementation terminates a Django session. It does not revoke JWT tokens. JWT logout will be handled separately in Topic 14.8.
+
+## 12. Implementing the Logout API
+
+### Step 1: Open accounts/views.py
+
+Open:
+
+```text
+accounts/views.py
+```
+
+Import Django's logout function:
+
+```python
+from django.contrib.auth import logout
+```
+
+Make sure your existing DRF imports include the required components:
+
+```python
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework import status
+```
+
+Add the following implementation:
+
+```python
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def logout_user(request):
+
+    logout(request._request)
+
+    return Response(
+        {
+            "message": "Logout successful."
+        },
+        status=status.HTTP_200_OK
+    )
+```
+
+### Step 2: Understand the Implementation
+
+**`@api_view(['POST'])`**
+
+Allows the endpoint to accept POST requests only.
+
+**`@permission_classes([IsAuthenticated])`**
+
+Ensures that only authenticated users can access the logout endpoint.
+
+**`logout(request._request)`**
+
+Calls Django's built-in logout function to terminate the user's session.
+
+We use `request._request` because DRF wraps Django's original HttpRequest object in its own Request object.
+
+**`Response()`**
+
+Returns a success message after logout.
+
+## 13. Register the Logout URL
+
+Open:
+
+```text
+accounts/urls.py
+```
+
+Update the imports:
+
+```python
+from .views import register_user, login_user, logout_user
+```
+
+Add the logout route:
+
+```python
+urlpatterns = [
+    path('register/', register_user, name='register'),
+    path('login/', login_user, name='login'),
+    path('logout/', logout_user, name='logout'),
+]
+```
+
+Our endpoint is:
+
+```text
+POST /api/auth/logout/
+```
+
+---
+
+# PART D — TESTING THE LOGOUT API
+
+## 14. Start the Development Server
+
+```bash
+python manage.py runserver
+```
+
+## 15. Test A — Login First
+
+Send a POST request to:
+
+```text
+http://127.0.0.1:8000/api/auth/login/
+```
+
+Request body:
+
+```json
+{
+    "identifier": "larry",
+    "password": "LarrySecure123!"
+}
+```
+
+Expected response:
+
+```json
+{
+    "message": "Login successful.",
+    "user": {
+        "id": 1,
+        "username": "larry",
+        "email": "larry@example.com"
+    }
+}
+```
+
+Your API client must retain the session cookie returned by the server.
+
+## 16. Test B — Access a Protected Endpoint
+
+Try accessing a protected endpoint while logged in.
+
+For example:
+
+```text
+GET http://127.0.0.1:8000/api/products/
+```
+
+The endpoint must require authentication for this particular test. If your product list uses `IsAuthenticatedOrReadOnly`, a GET request is public, so use an endpoint protected by `IsAuthenticated` instead.
+
+## 17. Test C — Logout
+
+Send a POST request to:
+
+```text
+http://127.0.0.1:8000/api/auth/logout/
+```
+
+Use the same session cookie from your login request.
+
+Expected response:
+
+```json
+{
+    "message": "Logout successful."
+}
+```
+
+## 18. Test D — Attempt to Access a Protected Endpoint Again
+
+After logging out, try accessing the same protected endpoint.
+
+Expected result:
+
+```text
+401 Unauthorized
+```
+
+or, depending on the configured authentication class:
+
+```text
+403 Forbidden
+```
+
+The important thing is that access is denied because the previous session is no longer authenticated.
+
+## 19. Important Testing and Security Notes
+
+### SessionAuthentication and CSRF
+
+If you are using DRF's SessionAuthentication, POST requests require CSRF protection when the user is already authenticated.
+
+When testing through the browser or an API client, make sure the appropriate CSRF token is supplied.
+
+The DRF browsable API and a correctly configured API client can help with this.
+
+### Logout and JWT Are Different
+
+- Session logout terminates a Django session.
+- JWT logout requires a separate token invalidation strategy, such as refresh-token blacklisting.
+
+### Protecting Logout
+
+Our endpoint uses:
+
+```python
+@permission_classes([IsAuthenticated])
+```
+
+This means unauthenticated users cannot call the endpoint successfully.
+
+---
+
+# PART E — IMPORTANT AUTHENTICATION FUNCTIONS
+
+## 20. Comparing authenticate(), login() and logout()
+
+| Function | Responsibility |
+|---|---|
+| `authenticate()` | Verifies user credentials |
+| `login()` | Establishes an authenticated session |
+| `logout()` | Terminates the authenticated session |
+
+These functions come from:
+
+```python
+from django.contrib.auth import authenticate, login, logout
+```
+
+### Authentication Lifecycle
+
+```text
+User submits credentials
+        |
+        v
+authenticate()
+        |
+        v
+Credentials verified
+        |
+        v
+login()
+        |
+        v
+Authenticated session established
+        |
+        v
+User accesses protected endpoints
+        |
+        v
+Session remains valid until expiration
+        |
+        v
+logout() OR automatic expiration
+        |
+        v
+Session no longer authenticates the user
+```
+
+---
+
+# PART F — PRACTICE EXERCISES
+
+## 21. Practical Exercise
+
+Implement and test the following:
+
+1. Log in using your Login API.
+2. Confirm that the browser or API client receives a session cookie.
+3. Access a protected endpoint.
+4. Log out using the Logout API.
+5. Attempt to access the protected endpoint again.
+6. Confirm that access is denied.
+7. Inspect the `django_session` table.
+8. Locate the session-related settings in `settings.py`.
+
+## 22. Additional Configuration Exercise
+
+Temporarily configure a short session duration:
+
+```python
+SESSION_COOKIE_AGE = 60
+```
+
+This sets the session cookie age to 60 seconds.
+
+Test the following:
+
+1. Log in.
+2. Wait for the session to expire without making further requests.
+3. Attempt to access a protected endpoint.
+4. Observe the authentication result.
+
+Remember that session expiry is not necessarily the same as deleting the corresponding database record immediately. Expired database sessions can remain until Django's session cleanup process removes them.
+
+You can clean expired database sessions with:
+
+```bash
+python manage.py clearsessions
+```
+
+## 23. Lesson Summary
+
+In this lesson, we covered:
+
+- The meaning of sessions.
+- Why HTTP being stateless makes sessions useful.
+- How Django establishes authenticated sessions.
+- How browsers store and send session cookies.
+- How Django identifies authenticated users through `request.user`.
+- Where Django stores session data.
+- How sessions expire automatically.
+- How to configure session duration and behavior.
+- How to implement `POST /api/auth/logout/`.
+- How to test logout functionality.
+- The difference between session authentication and JWT authentication.
+
+## 24. Next Topic
+
+**Topic 14.8 — JWT Authentication: Access and Refresh Tokens**
+
+We will move beyond session-based authentication and implement token-based authentication using JSON Web Tokens.
+
+We'll cover:
+
+- What JWT is and how it works.
+- JWT structure: Header, Payload and Signature.
+- Access tokens versus refresh tokens.
+- Installing and configuring Simple JWT.
+- Obtaining JWT tokens.
+- Refreshing expired access tokens.
+- Protecting endpoints with JWT authentication.
+- Testing JWT authentication using Postman or another API client.
+
+

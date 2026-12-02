@@ -1,0 +1,16 @@
+Updated Phase 2 — Authentication & Authorization Implementation
+Topic	What we'll build
+14.1	Authentication vs Authorization — concepts
+14.2	Django User Model — shell implementation
+14.3	User permissions and groups — shell implementation
+14.4	DRF Permission Classes — protect existing product endpoints
+14.5	User Registration API — POST /api/auth/register/
+14.6	Login API — POST /api/auth/login/
+14.7	Logout API — POST /api/auth/logout/
+14.8	JWT Authentication — access and refresh tokens
+14.9	User Profile API — GET /api/auth/profile/
+14.10	Password Change and Reset APIs
+14.11	Custom Permissions — ownership and role-based access
+14.12	Google OAuth Authentication
+14.13	Apple Sign-In
+14.14	Authentication Testing and Security
