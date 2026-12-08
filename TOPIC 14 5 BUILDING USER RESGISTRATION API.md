@@ -473,7 +473,7 @@ Expected result:
 ### Test 3 — Weak password
 
 Try a weak password such as:
-
+x
 ```text
 123
 ```

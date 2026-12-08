@@ -1,0 +1,767 @@
+# DJANGO REST FRAMEWORK (DRF)
+## PHASE 2 — AUTHENTICATION & USER MANAGEMENT
+## TOPIC 14.9: USER PROFILE API (PROFILE GENERATION & MANAGEMENT)
+
+---
+
+### 1. What Is a User Profile?
+
+A user profile is a collection of additional information associated with a user's account.
+
+When someone registers on an eCommerce platform, Django's built-in User model stores basic authentication information such as:
+
+- Username
+- Email
+- Password (stored as a hash)
+- First name
+- Last name
+- Account status
+
+However, an eCommerce application may need additional information, such as:
+
+- Phone number
+- Biography
+- Profile picture
+- Delivery preferences
+- Other optional account information
+
+Instead of adding every possible field to Django's built-in User model, we can create a separate model called `UserProfile`.
+
+**Example:**
+
+A user account might contain:
+
+```python
+User:
+    username = "larry"
+    email = "larry@example.com"
+```
+
+The corresponding profile might contain:
+
+```python
+UserProfile:
+    phone_number = "+2348012345678"
+    bio = "Software developer and tech enthusiast."
+```
+
+The profile provides additional information without interfering with Django's authentication system.
+
+### 2. Understanding the Relationship Between User and UserProfile
+
+We will use a `OneToOneField` relationship.
+
+A One-to-One relationship means:
+
+- One user can have only one profile.
+- One profile belongs to only one user.
+
+This is appropriate because each registered account should have its own profile.
+
+**Relationship representation:**
+
+```text
+          USER
+           |
+           | 1
+           |
+           | 1
+           |
+       USER PROFILE
+```
+
+In Django, we implement this relationship using:
+
+```python
+user = models.OneToOneField(
+    settings.AUTH_USER_MODEL,
+    on_delete=models.CASCADE,
+    related_name='profile'
+)
+```
+
+**Understanding the parameters:**
+
+- `settings.AUTH_USER_MODEL`: References the project's configured User model.
+- `on_delete=models.CASCADE`: If the user account is deleted, the associated profile is also deleted.
+- `related_name='profile'`: Allows us to access a user's profile through `user.profile`.
+
+For example:
+
+```python
+user.profile
+```
+
+This retrieves the profile associated with that user.
+
+### 3. Creating the UserProfile Model
+
+We will implement the model inside our existing `accounts` app.
+
+**File: `accounts/models.py`**
+
+```python
+from django.db import models
+from django.conf import settings
+
+
+class UserProfile(models.Model):
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='profile'
+    )
+
+    phone_number = models.CharField(
+        max_length=20,
+        blank=True
+    )
+
+    bio = models.TextField(
+        blank=True
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True
+    )
+
+    def __str__(self):
+        return f"{self.user.username}'s Profile"
+```
+
+**Understanding the fields:**
+
+| Field | Purpose |
+|---|---|
+| `user` | Connects the profile to a User account |
+| `phone_number` | Stores the user's phone number |
+| `bio` | Stores a short user biography |
+| `created_at` | Records when the profile was created |
+| `updated_at` | Records the last profile update |
+
+Notice that we used `blank=True` for `phone_number` and `bio`.
+
+This allows users to create an account without immediately providing those optional profile details.
+
+We are deliberately not storing passwords in the profile model. Authentication credentials remain the responsibility of Django's User model.
+
+### 4. Creating and Applying Migrations
+
+After creating the model, Django needs to translate it into a database table.
+
+Run:
+
+```bash
+python manage.py makemigrations accounts
+```
+
+Then:
+
+```bash
+python manage.py migrate
+```
+
+Django creates a database table for the `UserProfile` model.
+
+The table will contain the profile fields and a unique relationship to the user table.
+
+### 5. Automatically Generating Profiles When Users Register
+
+We want every newly registered user to automatically receive a profile.
+
+There are different ways to achieve this in Django. One common approach is using **Django Signals**.
+
+#### What Are Django Signals?
+
+Django signals allow parts of an application to respond automatically when certain events occur.
+
+For example:
+
+- A user is created.
+- A database record is saved.
+- A database record is deleted.
+
+We can use the `post_save` signal to detect when a User instance has been saved.
+
+When a new user is created, Django will automatically create their profile.
+
+#### Step 1: Create `accounts/signals.py`
+
+```python
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+from django.contrib.auth import get_user_model
+
+from .models import UserProfile
+
+
+User = get_user_model()
+
+
+@receiver(post_save, sender=User)
+def create_user_profile(sender, instance, created, **kwargs):
+
+    if created:
+        UserProfile.objects.get_or_create(
+            user=instance
+        )
+```
+
+**Understanding the implementation:**
+
+- `post_save`: Signal triggered after a model instance is saved.
+- `sender=User`: Specifies that we are listening for User model events.
+- `instance`: The actual user object that was saved.
+- `created`: A Boolean indicating whether a new database record was created.
+
+The condition:
+
+```python
+if created:
+```
+
+Ensures that we only generate a profile when a new user account is created, not every time an existing user is updated.
+
+We use:
+
+```python
+UserProfile.objects.get_or_create(user=instance)
+```
+
+This checks whether the user already has a profile. If one exists, Django retrieves it; otherwise, Django creates one.
+
+This helps prevent duplicate profile creation.
+
+#### Step 2: Register the Signal
+
+Open:
+
+`accounts/apps.py`
+
+```python
+from django.apps import AppConfig
+
+
+class AccountsConfig(AppConfig):
+
+    default_auto_field = 'django.db.models.BigAutoField'
+
+    name = 'accounts'
+
+    def ready(self):
+        import accounts.signals
+```
+
+The `ready()` method runs when Django initializes the application.
+
+Importing `accounts.signals` registers the signal handler.
+
+#### Step 3: Confirm the App Configuration
+
+Open:
+
+`ecommerce/settings.py`
+
+Inside `INSTALLED_APPS`, ensure that the accounts app uses its AppConfig:
+
+```python
+INSTALLED_APPS = [
+    # Existing installed apps...
+
+    'accounts.apps.AccountsConfig',
+]
+```
+
+If you already have `'accounts'` listed, replace that entry with the AppConfig path above. Do not register the same app twice.
+
+**Important:** The signal works whenever a new User record is created through Django's normal model-saving process, including the registration API and Django admin.
+
+Existing users will not automatically receive profiles just because we introduced the signal. We will handle that safely in the profile endpoint.
+
+### 6. Creating the UserProfile Serializer
+
+A serializer converts Django model instances into JSON-compatible data and validates incoming data before saving it.
+
+We need a serializer that exposes the profile information while keeping the relationship to the User model protected.
+
+Open:
+
+`accounts/serializers.py`
+
+Add:
+
+```python
+from rest_framework import serializers
+
+from .models import UserProfile
+
+
+class UserProfileSerializer(serializers.ModelSerializer):
+
+    username = serializers.CharField(
+        source='user.username',
+        read_only=True
+    )
+
+    email = serializers.EmailField(
+        source='user.email',
+        read_only=True
+    )
+
+    class Meta:
+        model = UserProfile
+
+        fields = [
+            'id',
+            'username',
+            'email',
+            'phone_number',
+            'bio',
+            'created_at',
+            'updated_at'
+        ]
+
+        read_only_fields = [
+            'id',
+            'username',
+            'email',
+            'created_at',
+            'updated_at'
+        ]
+```
+
+**Understanding the important parts:**
+
+`serializers.ModelSerializer` automatically generates serializer fields based on the model.
+
+The following field:
+
+```python
+username = serializers.CharField(
+    source='user.username',
+    read_only=True
+)
+```
+
+Retrieves the username through the UserProfile's relationship with the User model.
+
+Similarly:
+
+```python
+email = serializers.EmailField(
+    source='user.email',
+    read_only=True
+)
+```
+
+Retrieves the email address associated with the account.
+
+`read_only=True` means these fields can be returned in API responses but cannot be modified through this profile serializer.
+
+We are allowing users to update their phone number and biography, but not their account identity.
+
+### 7. Creating the User Profile API View
+
+We will implement three operations:
+
+| HTTP Method | Operation |
+|---|---|
+| GET | Retrieve the authenticated user's profile |
+| PUT | Update the profile |
+| PATCH | Partially update the profile |
+
+Open:
+
+`accounts/views.py`
+
+Add the following imports if they are not already present:
+
+```python
+from rest_framework.permissions import IsAuthenticated
+from .models import UserProfile
+from .serializers import UserProfileSerializer
+```
+
+Now implement the view:
+
+```python
+@api_view(['GET', 'PUT', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def user_profile(request):
+
+    profile, created = UserProfile.objects.get_or_create(
+        user=request.user
+    )
+
+    if request.method == 'GET':
+
+        serializer = UserProfileSerializer(profile)
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+    partial = request.method == 'PATCH'
+
+    serializer = UserProfileSerializer(
+        profile,
+        data=request.data,
+        partial=partial
+    )
+
+    serializer.is_valid(raise_exception=True)
+
+    serializer.save()
+
+    return Response(
+        serializer.data,
+        status=status.HTTP_200_OK
+    )
+```
+
+#### Understanding the implementation
+
+**A. Authentication protection**
+
+```python
+@permission_classes([IsAuthenticated])
+```
+
+Only authenticated users can access this endpoint.
+
+An unauthenticated request receives an authentication error rather than access to a profile.
+
+**B. Retrieving or generating the profile**
+
+```python
+profile, created = UserProfile.objects.get_or_create(
+    user=request.user
+)
+```
+
+This line is important.
+
+It checks whether the currently authenticated user already has a profile.
+
+- If the profile exists, Django retrieves it.
+- If it does not exist, Django creates it.
+
+This also handles accounts that existed before we introduced the profile signal.
+
+**C. Retrieving the profile**
+
+```python
+if request.method == 'GET':
+```
+
+When the user sends a GET request, the serializer converts the profile into JSON data.
+
+**D. Understanding PUT and PATCH**
+
+```python
+partial = request.method == 'PATCH'
+```
+
+The difference between PUT and PATCH is important.
+
+- PUT is used for a complete update of the editable representation.
+- PATCH is used for a partial update.
+
+For example, if the user wants to update only their biography, PATCH is appropriate.
+
+```python
+serializer = UserProfileSerializer(
+    profile,
+    data=request.data,
+    partial=partial
+)
+```
+
+When `partial=True`, DRF does not require every writable field to be supplied.
+
+**E. Validating and saving**
+
+```python
+serializer.is_valid(raise_exception=True)
+serializer.save()
+```
+
+`is_valid()` checks whether the incoming data satisfies the serializer's validation rules.
+
+`raise_exception=True` automatically raises a DRF validation error if the submitted data is invalid.
+
+`serializer.save()` updates the existing profile because we passed the existing `profile` instance into the serializer.
+
+### 8. Registering the Profile Endpoint
+
+Open:
+
+`accounts/urls.py`
+
+Import the view:
+
+```python
+from .views import user_profile
+```
+
+Add the route to your existing `urlpatterns`:
+
+```python
+path('profile/', user_profile, name='user_profile'),
+```
+
+Your accounts URLs should retain the existing registration and login routes.
+
+The endpoint will be:
+
+```text
+GET    /api/auth/profile/
+PUT    /api/auth/profile/
+PATCH  /api/auth/profile/
+```
+
+### 9. Understanding Profile Ownership and Security
+
+This is one of the most important parts of the implementation.
+
+Imagine an eCommerce platform with two users:
+
+```text
+User A: Larry
+User B: John
+```
+
+Larry should only be able to retrieve and update Larry's profile.
+
+John should only be able to retrieve and update John's profile.
+
+How do we enforce this?
+
+Look at the query in our view:
+
+```python
+profile, created = UserProfile.objects.get_or_create(
+    user=request.user
+)
+```
+
+`request.user` represents the user authenticated by Django/DRF.
+
+We do not accept a user ID from the client to decide whose profile should be retrieved.
+
+This prevents a user from simply changing a submitted ID to access another person's profile.
+
+**Important security rule:**
+
+For a self-service profile endpoint, always derive the profile owner from the authenticated request.
+
+Do not trust a client-submitted `user_id` to establish ownership.
+
+### 10. Testing the Profile API
+
+Start the development server:
+
+```bash
+python manage.py runserver
+```
+
+Use Postman, Insomnia, or another API client.
+
+For JWT authentication, first obtain an access token using the token endpoint from Topic 14.8.
+
+Add this HTTP header to your requests:
+
+```http
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+#### Test 1: Retrieve Profile
+
+**Request:**
+
+```http
+GET /api/auth/profile/
+```
+
+**Expected response:**
+
+```json
+{
+    "id": 1,
+    "username": "larry",
+    "email": "larry@example.com",
+    "phone_number": "",
+    "bio": "",
+    "created_at": "2026-12-07T09:00:00Z",
+    "updated_at": "2026-12-07T09:00:00Z"
+}
+```
+
+The actual timestamps and IDs will depend on your database.
+
+#### Test 2: Update Profile Using PUT
+
+**Request:**
+
+```http
+PUT /api/auth/profile/
+```
+
+**Body:**
+
+```json
+{
+    "phone_number": "+2348012345678",
+    "bio": "Backend developer and technology enthusiast."
+}
+```
+
+**Expected response:**
+
+```json
+{
+    "id": 1,
+    "username": "larry",
+    "email": "larry@example.com",
+    "phone_number": "+2348012345678",
+    "bio": "Backend developer and technology enthusiast.",
+    "created_at": "2026-12-07T09:00:00Z",
+    "updated_at": "2026-12-07T09:15:00Z"
+}
+```
+
+#### Test 3: Update Profile Using PATCH
+
+**Request:**
+
+```http
+PATCH /api/auth/profile/
+```
+
+**Body:**
+
+```json
+{
+    "bio": "Python and Java backend developer."
+}
+```
+
+Only the biography is updated. The existing phone number remains unchanged.
+
+#### Test 4: Test Without Authentication
+
+Remove the Authorization header and send:
+
+```http
+GET /api/auth/profile/
+```
+
+**Expected result:** An authentication error, typically HTTP 401 when using JWT authentication.
+
+#### Test 5: Test Profile Ownership
+
+1. Register two different users.
+2. Authenticate as User A and update their profile.
+3. Authenticate as User B and retrieve their profile.
+4. Confirm that User B receives their own profile, not User A's.
+
+### 11. Optional Extension: Adding Profile Pictures
+
+A profile picture is a common feature in real-world applications.
+
+Django provides `ImageField` for storing a reference to an uploaded image.
+
+For example:
+
+```python
+profile_picture = models.ImageField(
+    upload_to='profile_pictures/',
+    blank=True,
+    null=True
+)
+```
+
+However, this requires additional configuration:
+
+1. Install Pillow:
+
+```bash
+pip install Pillow
+```
+
+2. Configure media storage in `settings.py`:
+
+```python
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+```
+
+3. Configure development media serving in the main URL configuration.
+
+4. Send image uploads using `multipart/form-data`.
+
+For this lesson, we will keep profile pictures optional and focus on the core profile API first.
+
+In production, uploaded images should be validated and stored using suitable persistent storage rather than relying on a development media directory.
+
+### 12. Important Concepts to Remember
+
+| Concept | Explanation |
+|---|---|
+| User model | Stores account and authentication information |
+| UserProfile model | Stores additional user information |
+| OneToOneField | Establishes a one-to-one relationship |
+| Django Signals | Allow automatic reactions to model events |
+| `post_save` | Runs after a model instance is saved |
+| `get_or_create()` | Retrieves an existing record or creates one |
+| ModelSerializer | Converts model instances to and from API data |
+| `request.user` | Represents the currently authenticated user |
+| IsAuthenticated | Restricts access to authenticated users |
+| PUT | Updates the complete editable representation |
+| PATCH | Updates selected fields |
+
+### 13. Practical Exercises
+
+**Exercise 1 — Profile Generation**
+
+Create a new user through the registration API and confirm that a corresponding UserProfile is automatically created.
+
+**Exercise 2 — Profile Retrieval**
+
+Authenticate as a user and retrieve their profile through the GET endpoint.
+
+**Exercise 3 — Profile Updates**
+
+Update the phone number using PUT and update only the biography using PATCH.
+
+**Exercise 4 — Authentication Protection**
+
+Attempt to access the profile endpoint without an access token.
+
+**Exercise 5 — Ownership Protection**
+
+Create two users and confirm that neither user can access the other's profile through the self-service endpoint.
+
+### 14. Lesson Summary
+
+In this lesson, we extended Django's built-in authentication system by introducing a separate UserProfile model.
+
+We implemented:
+
+- A One-to-One relationship between User and UserProfile.
+- Automatic profile creation using Django Signals.
+- A UserProfileSerializer.
+- An authenticated profile endpoint.
+- GET, PUT, and PATCH operations.
+- Ownership protection using `request.user`.
+- API testing with JWT authentication.
+
+The key principle is that authentication identifies the user, while the profile API manages additional information belonging to that authenticated user.
+
+**Next Topic: 14.10 — Password Change and Password Reset API.**

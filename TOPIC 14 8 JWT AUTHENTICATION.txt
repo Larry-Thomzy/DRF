@@ -1,0 +1,1381 @@
+# TOPIC 14.8 — JWT AUTHENTICATION (ACCESS AND REFRESH TOKENS)
+
+## 1. Learning Objectives
+
+By the end of this lesson, students should understand:
+
+- What JSON Web Tokens (JWT) are.
+- Why applications use token-based authentication.
+- The difference between session authentication and JWT authentication.
+- The three components of a JWT.
+- How access tokens and refresh tokens work together.
+- How JWT authentication supports multiple platforms.
+- How to install and configure Django REST Framework Simple JWT.
+- How to generate JWT tokens during authentication.
+- How to refresh expired access tokens.
+- How to protect API endpoints using JWT.
+- How to implement refresh-token blacklisting.
+- How to implement JWT logout.
+- How to test JWT authentication using Postman or another API client.
+- Important JWT security considerations.
+
+---
+
+# PART A — UNDERSTANDING JWT
+
+## 2. What Is JWT?
+
+JWT stands for **JSON Web Token**.
+
+It is an open standard (RFC 7519) for representing claims between two parties in a compact, digitally signed format.
+
+In web application development, JWT is commonly used to authenticate users accessing protected API endpoints.
+
+Instead of relying exclusively on traditional server-side login sessions, the server can issue a signed token to the client after successful authentication.
+
+The client then includes that token in subsequent requests to prove its authenticated identity.
+
+### Example
+
+Imagine Larry logs into our eCommerce application.
+
+After successful authentication, the server returns:
+
+```json
+{
+    "refresh": "REFRESH_TOKEN_VALUE",
+    "access": "ACCESS_TOKEN_VALUE"
+}
+```
+
+Whenever Larry wants to access a protected endpoint, he sends his access token:
+
+```http
+GET /api/auth/profile/
+Authorization: Bearer ACCESS_TOKEN_VALUE
+```
+
+The server validates the token and determines whether the request is authenticated.
+
+**Important:** A JWT is not automatically encrypted. Its payload is normally encoded, not hidden. Anyone possessing the token can generally decode its payload. Never store passwords or sensitive secrets inside JWT claims.
+
+## 3. Why Do We Need JWT?
+
+Consider an eCommerce application that supports:
+
+- A web frontend.
+- An Android application.
+- An iOS application.
+- A desktop application.
+- Third-party API integrations.
+
+JWT provides a standardized way for these clients to authenticate API requests using bearer tokens.
+
+Common benefits include:
+
+1. **Stateless access-token verification:** The server can validate a signed access token without retrieving a server-side session record for every request.
+2. **Cross-platform support:** Different clients can send the same type of bearer token.
+3. **Scalability:** Multiple API servers can validate tokens using compatible signing and verification configurations.
+4. **Expiration control:** Access and refresh tokens can have different lifetimes.
+5. **Claims:** Tokens can carry information about the authenticated user and token validity.
+
+JWT is not automatically more secure or scalable than session authentication. Security depends on implementation, storage, expiration, signing keys and revocation strategy.
+
+## 4. Session Authentication vs JWT Authentication
+
+| Feature | Session Authentication | JWT Authentication |
+|---|---|---|
+| Authentication mechanism | Session ID cookie | Signed token |
+| User identification | Server-side session | Token claims |
+| Server-side state | Usually maintained | Access tokens can be stateless |
+| Client sends | Session cookie | Bearer token |
+| Expiration | Session configuration | Token expiration claims |
+| Logout | Terminate session | Requires token expiry or revocation |
+| Common use | Traditional web applications | APIs and distributed clients |
+
+### Session Authentication Flow
+
+```text
+User logs in
+     |
+     v
+Django establishes session
+     |
+     v
+Browser receives session cookie
+     |
+     v
+Browser sends cookie with requests
+     |
+     v
+Django identifies the user
+```
+
+### JWT Authentication Flow
+
+```text
+User logs in
+     |
+     v
+Server verifies credentials
+     |
+     v
+Server generates JWT tokens
+     |
+     v
+Client receives access and refresh tokens
+     |
+     v
+Client sends access token with requests
+     |
+     v
+Server validates access token
+     |
+     v
+Access granted or denied
+```
+
+## 5. JWT and Cross-Platform Applications
+
+One important advantage of JWT is that different applications can communicate with the same backend API.
+
+For example, our eCommerce application could have:
+
+| Platform | Possible Technology |
+|---|---|
+| Web application | React / Next.js |
+| Android application | Kotlin / Java / Flutter |
+| iOS application | Swift / Flutter |
+| Desktop application | Electron |
+| Backend API | Django REST Framework |
+
+Each frontend communicates with the same Django backend.
+
+The backend does not need to implement a completely different authentication system for every platform.
+
+The clients can all send:
+
+```http
+Authorization: Bearer ACCESS_TOKEN
+```
+
+However, token storage differs by platform:
+
+- Web applications must carefully consider secure cookies, XSS and CSRF.
+- Android applications should use Android Keystore-backed secure storage where appropriate.
+- iOS applications should use Keychain.
+- Desktop applications should use appropriate operating-system credential storage.
+
+Each device or application can have its own token pair. However, Simple JWT does not automatically provide full device-management functionality or separate device sessions.
+
+---
+
+# PART B — UNDERSTANDING JWT STRUCTURE
+
+## 6. The Three Components of a JWT
+
+A standard JWT consists of three components:
+
+1. Header
+2. Payload
+3. Signature
+
+They are separated by periods (`.`).
+
+```text
+HEADER.PAYLOAD.SIGNATURE
+```
+
+### A. Header
+
+The header contains information about the token type and signing algorithm.
+
+Example:
+
+```json
+{
+    "alg": "HS256",
+    "typ": "JWT"
+}
+```
+
+Explanation:
+
+- `alg`: The signing algorithm.
+- `typ`: The token type.
+
+### B. Payload
+
+The payload contains claims about the token.
+
+Example:
+
+```json
+{
+    "user_id": 15,
+    "token_type": "access",
+    "exp": 1790000000
+}
+```
+
+Explanation:
+
+- `user_id`: Identifies the user.
+- `token_type`: Indicates the token's purpose.
+- `exp`: Specifies the token's expiration time.
+
+Actual Simple JWT tokens contain additional claims.
+
+### C. Signature
+
+The signature allows the receiving server to verify that the token has not been altered.
+
+Conceptually:
+
+```text
+Signature = Sign(
+    Base64URL(Header) + "." + Base64URL(Payload),
+    Secret Key
+)
+```
+
+The actual signing process depends on the selected cryptographic algorithm.
+
+If someone changes the payload without generating a valid signature, token verification fails.
+
+**Important:** The signature provides integrity and authenticity, not confidentiality.
+
+---
+
+# PART C — ACCESS TOKENS AND REFRESH TOKENS
+
+## 7. What Is an Access Token?
+
+An access token is a short-lived token used to authenticate requests to protected API endpoints.
+
+Example:
+
+```http
+GET /api/products/
+Authorization: Bearer ACCESS_TOKEN_VALUE
+```
+
+The server validates the token before allowing access.
+
+An access token commonly contains:
+
+- User identification.
+- Token type.
+- Issued-at timestamp.
+- Expiration timestamp.
+- Unique token identifier.
+
+The access token should have a relatively short lifetime to reduce the impact of token theft.
+
+## 8. What Is a Refresh Token?
+
+A refresh token is a longer-lived token used to obtain a new access token without requiring the user to enter their password again.
+
+Suppose an access token expires after 5 minutes.
+
+Instead of asking Larry to log in again, the client can submit its refresh token to the token refresh endpoint.
+
+The server validates the refresh token and issues a new access token.
+
+A refresh token is not normally used to access protected resources directly.
+
+## 9. Access Token vs Refresh Token
+
+| Feature | Access Token | Refresh Token |
+|---|---|---|
+| Purpose | Access protected resources | Obtain new access tokens |
+| Lifetime | Short | Longer |
+| Used in API requests | Yes | Normally no |
+| Can be refreshed | No | Yes, subject to validity |
+| Security priority | High | Very high |
+
+### Example Configuration
+
+```python
+ACCESS_TOKEN_LIFETIME = timedelta(minutes=5)
+
+REFRESH_TOKEN_LIFETIME = timedelta(days=1)
+```
+
+These are example values, not universal requirements.
+
+## 10. How Access and Refresh Tokens Work Together
+
+Imagine Larry logs into our eCommerce application.
+
+### Step 1: Login
+
+Larry submits his credentials.
+
+The server verifies them and generates two tokens:
+
+```json
+{
+    "refresh": "REFRESH_TOKEN_VALUE",
+    "access": "ACCESS_TOKEN_VALUE"
+}
+```
+
+### Step 2: Access Protected Resources
+
+Larry sends his access token:
+
+```http
+GET /api/auth/profile/
+Authorization: Bearer ACCESS_TOKEN_VALUE
+```
+
+The server validates the token and grants access if the user is authorized.
+
+### Step 3: Access Token Expires
+
+After 5 minutes, the access token expires.
+
+Larry's refresh token may still be valid.
+
+### Step 4: Request a New Access Token
+
+The client sends a POST request to:
+
+```text
+/api/auth/token/refresh/
+```
+
+Request body:
+
+```json
+{
+    "refresh": "REFRESH_TOKEN_VALUE"
+}
+```
+
+### Step 5: Server Issues a New Access Token
+
+If the refresh token is valid, the server responds with:
+
+```json
+{
+    "access": "NEW_ACCESS_TOKEN_VALUE"
+}
+```
+
+The client can now use the new access token.
+
+### Token Lifecycle
+
+```text
+             LOGIN
+               |
+               v
+       User credentials verified
+               |
+               v
+       Access + Refresh tokens
+               |
+               v
+       Client receives both tokens
+               |
+               v
+       Access token used for requests
+               |
+               v
+       Access token expires
+               |
+               v
+       Client submits refresh token
+               |
+               v
+       Server validates refresh token
+               |
+               v
+       New access token generated
+               |
+               v
+       Client continues accessing API
+```
+
+---
+
+# PART D — INSTALLING AND CONFIGURING SIMPLE JWT
+
+## 11. What Is Simple JWT?
+
+Django REST Framework Simple JWT is a third-party package that provides JWT authentication functionality for Django REST Framework.
+
+It handles operations such as:
+
+- Generating access and refresh tokens.
+- Validating tokens.
+- Refreshing access tokens.
+- Authenticating API requests.
+- Managing token expiration.
+- Supporting refresh-token blacklisting.
+
+We will use it rather than implementing JWT signing and verification ourselves.
+
+## 12. Install Simple JWT
+
+Activate the existing virtual environment:
+
+```bash
+source venv/bin/activate
+```
+
+Install the package:
+
+```bash
+pip install djangorestframework-simplejwt
+```
+
+Verify installation:
+
+```bash
+pip show djangorestframework-simplejwt
+```
+
+## 13. Configure Django REST Framework
+
+Open:
+
+```text
+ecommerce/settings.py
+```
+
+Locate the existing `REST_FRAMEWORK` configuration.
+
+Add or update the authentication configuration:
+
+```python
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.AllowAny',
+    ],
+}
+```
+
+**Important:** Preserve other existing DRF settings, such as pagination and filtering. Do not replace your entire existing dictionary without incorporating those settings.
+
+If you do not want session authentication enabled for your API, you can omit `SessionAuthentication`.
+
+### Understanding the Configuration
+
+`JWTAuthentication` tells DRF to authenticate requests using JWT bearer tokens.
+
+`SessionAuthentication` allows session-based authentication to continue working, including in the browsable API.
+
+`AllowAny` makes endpoints public by default unless a view explicitly requires authentication.
+
+For sensitive endpoints, always apply appropriate permissions.
+
+## 14. Configure Token Lifetimes
+
+At the top of `settings.py`, add:
+
+```python
+from datetime import timedelta
+```
+
+Then configure Simple JWT:
+
+```python
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=5),
+
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+
+    'ROTATE_REFRESH_TOKENS': True,
+
+    'BLACKLIST_AFTER_ROTATION': True,
+
+    'AUTH_HEADER_TYPES': ('Bearer',),
+}
+```
+
+### Understanding These Settings
+
+| Setting | Responsibility |
+|---|---|
+| `ACCESS_TOKEN_LIFETIME` | Determines how long access tokens remain valid |
+| `REFRESH_TOKEN_LIFETIME` | Determines how long refresh tokens remain valid |
+| `ROTATE_REFRESH_TOKENS` | Issues a new refresh token when an old one is used |
+| `BLACKLIST_AFTER_ROTATION` | Blacklists the old refresh token after rotation |
+| `AUTH_HEADER_TYPES` | Defines the accepted authorization header prefix |
+
+We enable rotation and blacklisting here because we will implement the blacklist application in this lesson.
+
+---
+
+# PART E — IMPLEMENTING JWT ENDPOINTS
+
+## 15. Understanding the JWT Endpoints
+
+Simple JWT provides ready-made API views.
+
+We will use four important endpoints:
+
+| Endpoint | HTTP Method | Purpose |
+|---|---|---|
+| `/api/auth/token/` | POST | Obtain access and refresh tokens |
+| `/api/auth/token/refresh/` | POST | Obtain new tokens |
+| `/api/auth/token/verify/` | POST | Verify whether a token is valid |
+| `/api/auth/token/blacklist/` | POST | Revoke a refresh token |
+
+These endpoints are provided by Simple JWT.
+
+We do not need to manually write the underlying token-generation logic.
+
+## 16. Configure the URL Routes
+
+Open:
+
+```text
+accounts/urls.py
+```
+
+Add these imports:
+
+```python
+from rest_framework_simplejwt.views import (
+    TokenObtainPairView,
+    TokenRefreshView,
+    TokenVerifyView,
+    TokenBlacklistView,
+)
+```
+
+Add the following routes to your existing `urlpatterns`:
+
+```python
+urlpatterns = [
+    # Keep your existing registration, login and logout routes.
+
+    path(
+        'token/',
+        TokenObtainPairView.as_view(),
+        name='token_obtain_pair'
+    ),
+
+    path(
+        'token/refresh/',
+        TokenRefreshView.as_view(),
+        name='token_refresh'
+    ),
+
+    path(
+        'token/verify/',
+        TokenVerifyView.as_view(),
+        name='token_verify'
+    ),
+
+    path(
+        'token/blacklist/',
+        TokenBlacklistView.as_view(),
+        name='token_blacklist'
+    ),
+]
+```
+
+Do not remove your existing registration, login or session logout routes.
+
+### How Does TokenObtainPairView Work?
+
+`TokenObtainPairView` is a built-in view provided by Simple JWT.
+
+It:
+
+1. Receives login credentials.
+2. Uses its token serializer to validate the credentials.
+3. Authenticates the user.
+4. Generates an access token.
+5. Generates a refresh token.
+6. Returns both tokens to the client.
+
+By default, the standard token serializer expects the configured Django username field and a password.
+
+For our default Django User model, the expected input is:
+
+```json
+{
+    "username": "larry",
+    "password": "LarrySecure123!"
+}
+```
+
+Notice that this default endpoint uses `username`, not our existing Login API's `identifier` field.
+
+Our existing login endpoint establishes a Django session. This new endpoint issues JWT tokens.
+
+We can customize the token serializer later to support email-based or identifier-based login.
+
+## 17. Test JWT Token Generation
+
+Start the server:
+
+```bash
+python manage.py runserver
+```
+
+Send a POST request to:
+
+```text
+http://127.0.0.1:8000/api/auth/token/
+```
+
+Request body:
+
+```json
+{
+    "username": "larry",
+    "password": "LarrySecure123!"
+}
+```
+
+Expected response structure:
+
+```json
+{
+    "refresh": "YOUR_REFRESH_TOKEN",
+    "access": "YOUR_ACCESS_TOKEN"
+}
+```
+
+The actual token values will be long strings.
+
+**Result:** You have successfully authenticated using JWT and obtained an access token and a refresh token.
+
+## 18. Protect an API Endpoint Using JWT
+
+For this test, we need an endpoint that requires authentication.
+
+We can create a simple protected endpoint in:
+
+```text
+accounts/views.py
+```
+
+Implementation:
+
+```python
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def protected_view(request):
+
+    return Response({
+        "message": "You have accessed a protected endpoint.",
+        "username": request.user.username
+    })
+```
+
+Ensure the required imports are available:
+
+```python
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+```
+
+Add the route to `accounts/urls.py`:
+
+```python
+path(
+    'protected/',
+    protected_view,
+    name='protected'
+),
+```
+
+### Test Without a Token
+
+Send:
+
+```http
+GET /api/auth/protected/
+```
+
+Expected result: Access denied.
+
+### Test With an Access Token
+
+Send:
+
+```http
+GET /api/auth/protected/
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+Expected response:
+
+```json
+{
+    "message": "You have accessed a protected endpoint.",
+    "username": "larry"
+}
+```
+
+The server validates the token and identifies the authenticated user.
+
+### Important: Authentication vs Authorization
+
+Authentication establishes who is making the request.
+
+Authorization determines what that authenticated user is allowed to do.
+
+A valid JWT does not automatically give a user permission to access every resource.
+
+## 19. Test Access Token Refresh
+
+Suppose your access token has expired, but your refresh token is still valid.
+
+Send a POST request to:
+
+```text
+http://127.0.0.1:8000/api/auth/token/refresh/
+```
+
+Request body:
+
+```json
+{
+    "refresh": "YOUR_REFRESH_TOKEN"
+}
+```
+
+Because we enabled refresh-token rotation, the response can contain:
+
+```json
+{
+    "access": "YOUR_NEW_ACCESS_TOKEN",
+    "refresh": "YOUR_NEW_REFRESH_TOKEN"
+}
+```
+
+The client must replace its stored refresh token with the newly issued one.
+
+The old refresh token is blacklisted after successful rotation.
+
+If the client continues using the old refresh token, the refresh request will fail.
+
+## 20. Test Token Verification
+
+Send a POST request to:
+
+```text
+http://127.0.0.1:8000/api/auth/token/verify/
+```
+
+Request body:
+
+```json
+{
+    "token": "YOUR_ACCESS_TOKEN"
+}
+```
+
+A valid token should return:
+
+```json
+{}
+```
+
+An expired, malformed or otherwise invalid token will produce a validation error.
+
+**Important:** Token verification checks token validity. It does not prove that the user has permission to access a particular resource.
+
+---
+
+# PART F — JWT SECURITY AND TOKEN REVOCATION
+
+## 21. Why JWT Security Matters
+
+JWTs are bearer credentials.
+
+This means anyone who obtains a valid token may be able to use it as the authenticated user until it expires or is revoked.
+
+Therefore, token security is critical.
+
+### A. Use HTTPS
+
+Always use HTTPS in production.
+
+HTTPS protects tokens while they travel between the client and server.
+
+### B. Use Short-Lived Access Tokens
+
+Shorter access-token lifetimes reduce the period during which a stolen access token can be used.
+
+Example:
+
+```python
+'ACCESS_TOKEN_LIFETIME': timedelta(minutes=5)
+```
+
+### C. Protect Refresh Tokens
+
+Refresh tokens generally live longer than access tokens.
+
+They must be protected carefully because they can be used to obtain new access tokens.
+
+### D. Never Store Passwords Inside Tokens
+
+JWT payloads are not automatically encrypted.
+
+Never put:
+
+- Passwords.
+- Password hashes.
+- API secrets.
+- Private keys.
+- Sensitive personal information.
+
+inside JWT payloads.
+
+### E. Understand Token Revocation
+
+A JWT access token may remain valid until its expiration time, even if a user logs out.
+
+Unlike a normal Django session, simply deleting a client-side token does not invalidate a copied token.
+
+Common strategies include:
+
+- Short access-token lifetimes.
+- Refresh-token blacklisting.
+- Refresh-token rotation.
+- Server-side token revocation records.
+
+## 22. Implement Refresh-Token Blacklisting
+
+Simple JWT provides an optional blacklist application for managing refresh-token revocation.
+
+This allows us to invalidate refresh tokens before their natural expiration.
+
+### Step 1: Register the Blacklist Application
+
+Open:
+
+```text
+ecommerce/settings.py
+```
+
+Locate `INSTALLED_APPS`.
+
+Add:
+
+```python
+'rest_framework_simplejwt.token_blacklist',
+```
+
+Example:
+
+```python
+INSTALLED_APPS = [
+    # Existing Django applications
+
+    'rest_framework',
+    'products',
+    'accounts',
+
+    'rest_framework_simplejwt.token_blacklist',
+]
+```
+
+Do not duplicate applications already registered.
+
+### Step 2: Run Database Migrations
+
+Execute:
+
+```bash
+python manage.py migrate
+```
+
+This creates the database tables required for token blacklisting.
+
+### Step 3: Understand the Blacklist Process
+
+When a refresh token is blacklisted:
+
+1. The client submits the refresh token.
+2. Simple JWT validates the token.
+3. The token is added to the blacklist.
+4. The blacklisted refresh token can no longer be used to obtain new access tokens.
+
+The blacklist application does not automatically invalidate every already-issued access token.
+
+### Step 4: Test the Blacklist Endpoint
+
+Send a POST request to:
+
+```text
+http://127.0.0.1:8000/api/auth/token/blacklist/
+```
+
+Request body:
+
+```json
+{
+    "refresh": "YOUR_REFRESH_TOKEN"
+}
+```
+
+Expected successful response:
+
+```json
+{
+    "detail": "Token blacklisted"
+}
+```
+
+The exact response format is provided by the installed Simple JWT version.
+
+### Step 5: Attempt to Reuse the Blacklisted Token
+
+Try refreshing the same token:
+
+```http
+POST /api/auth/token/refresh/
+```
+
+Request body:
+
+```json
+{
+    "refresh": "THE_BLACKLISTED_REFRESH_TOKEN"
+}
+```
+
+Expected result: The refresh request is rejected.
+
+The refresh token can no longer be used.
+
+---
+
+# PART G — IMPLEMENTING JWT LOGOUT
+
+## 23. Why JWT Logout Is Different
+
+In Topic 14.7, we implemented Django session logout:
+
+```python
+logout(request._request)
+```
+
+This terminates a Django session.
+
+With JWT, deleting the token from the client does not automatically invalidate it on the server.
+
+For example:
+
+1. Larry obtains an access token.
+2. Larry sends a copy of that token to another device.
+3. Larry deletes his local token and believes he has logged out.
+4. The copied access token may still be valid until it expires.
+
+This is why JWT applications need an explicit revocation strategy when immediate logout or token invalidation is required.
+
+## 24. Implement a JWT Logout Endpoint
+
+We will create a dedicated JWT logout endpoint that blacklists the refresh token.
+
+Open:
+
+```text
+accounts/views.py
+```
+
+Add:
+
+```python
+from rest_framework_simplejwt.tokens import RefreshToken
+```
+
+Now implement:
+
+```python
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def jwt_logout(request):
+
+    refresh_token = request.data.get('refresh')
+
+    if not refresh_token:
+        return Response(
+            {"detail": "Refresh token is required."},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    try:
+        token = RefreshToken(refresh_token)
+        token.blacklist()
+
+        return Response(
+            {"detail": "Logout successful."},
+            status=status.HTTP_200_OK
+        )
+
+    except Exception:
+        return Response(
+            {"detail": "Invalid or expired refresh token."},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+```
+
+Ensure these imports are available:
+
+```python
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework import status
+from rest_framework_simplejwt.tokens import RefreshToken
+```
+
+### Understanding the Implementation
+
+**`request.data.get('refresh')`**
+
+Retrieves the refresh token supplied by the client.
+
+**`RefreshToken(refresh_token)`**
+
+Creates a Simple JWT refresh-token object and validates the token.
+
+**`token.blacklist()`**
+
+Adds the refresh token to the blacklist so it cannot be used again.
+
+**`IsAuthenticated`**
+
+Requires the request to be authenticated using an accepted authentication mechanism.
+
+Our endpoint requires both an authenticated request and a valid refresh token.
+
+## 25. Add the JWT Logout URL
+
+Open:
+
+```text
+accounts/urls.py
+```
+
+Add the import if you use explicit view imports:
+
+```python
+from .views import jwt_logout
+```
+
+Add:
+
+```python
+path(
+    'jwt/logout/',
+    jwt_logout,
+    name='jwt_logout'
+),
+```
+
+Our JWT logout endpoint is now:
+
+```text
+POST /api/auth/jwt/logout/
+```
+
+Keep the existing session logout endpoint:
+
+```text
+POST /api/auth/logout/
+```
+
+These endpoints serve different authentication mechanisms.
+
+## 26. Test JWT Logout
+
+Send a POST request to:
+
+```text
+http://127.0.0.1:8000/api/auth/jwt/logout/
+```
+
+Authorization header:
+
+```http
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+Request body:
+
+```json
+{
+    "refresh": "YOUR_REFRESH_TOKEN"
+}
+```
+
+Expected response:
+
+```json
+{
+    "detail": "Logout successful."
+}
+```
+
+The refresh token has now been blacklisted.
+
+### Important Security Note
+
+Blacklisting the refresh token does not immediately invalidate an access token that has already been issued.
+
+That access token may remain usable until it expires.
+
+This is one reason we use short-lived access tokens.
+
+For immediate access-token revocation, additional server-side revocation or token-version checking is required.
+
+---
+
+# PART H — JWT TOKEN STORAGE
+
+## 27. Where Should Applications Store JWT Tokens?
+
+The frontend must store tokens somewhere so that it can use them for future requests.
+
+However, token storage must be handled carefully.
+
+### A. Browser Applications
+
+Browser applications must consider:
+
+- Cross-site scripting (XSS).
+- Cross-site request forgery (CSRF).
+- Cookie security.
+- Token exposure to JavaScript.
+
+A common approach is to store tokens in appropriately configured Secure, HttpOnly cookies, with proper CSRF protection.
+
+JavaScript-accessible storage such as localStorage is convenient but exposes tokens to theft if an attacker successfully executes malicious JavaScript through an XSS vulnerability.
+
+### B. Android Applications
+
+Android applications can use secure storage backed by Android Keystore.
+
+### C. iOS Applications
+
+iOS applications can use Apple's Keychain.
+
+### D. Desktop Applications
+
+Desktop applications should use operating-system credential storage where available.
+
+**Important:** There is no single token-storage strategy that is automatically ideal for every platform. The implementation must account for the platform's security model.
+
+---
+
+# PART I — COMPLETE AUTHENTICATION FLOW
+
+## 28. How the Complete System Works
+
+Our eCommerce backend now supports both session-based and JWT-based authentication.
+
+### Session Authentication
+
+```text
+User
+ |
+ v
+POST /api/auth/login/
+ |
+ v
+Django verifies credentials
+ |
+ v
+Django creates session
+ |
+ v
+Client receives session cookie
+ |
+ v
+Client sends cookie with future requests
+ |
+ v
+Django identifies authenticated user
+```
+
+### JWT Authentication
+
+```text
+User
+ |
+ v
+POST /api/auth/token/
+ |
+ v
+Simple JWT verifies credentials
+ |
+ v
+Access + Refresh tokens generated
+ |
+ v
+Client stores tokens securely
+ |
+ v
+Access token sent with API requests
+ |
+ v
+Server authenticates request
+ |
+ v
+Access token expires
+ |
+ v
+Client submits refresh token
+ |
+ v
+Server issues new tokens
+ |
+ v
+Client updates stored tokens
+```
+
+### JWT Logout
+
+```text
+User requests logout
+ |
+ v
+POST /api/auth/jwt/logout/
+ |
+ v
+Client sends access token and refresh token
+ |
+ v
+Server authenticates request
+ |
+ v
+Refresh token is blacklisted
+ |
+ v
+Client deletes its locally stored tokens
+ |
+ v
+Refresh token cannot be reused
+```
+
+---
+
+# PART J — PRACTICAL TESTING CHECKLIST
+
+## 29. Test the Complete JWT System
+
+Use Postman, Insomnia, Thunder Client or another API client.
+
+| No. | Test | Expected Result |
+|---|---|---|
+| 1 | Obtain token with valid credentials | Access and refresh tokens returned |
+| 2 | Obtain token with invalid credentials | Authentication rejected |
+| 3 | Access protected endpoint without token | Access denied |
+| 4 | Access protected endpoint with valid token | Access granted |
+| 5 | Use expired access token | Request rejected |
+| 6 | Refresh using valid refresh token | New tokens returned when rotation is enabled |
+| 7 | Refresh using invalid token | Request rejected |
+| 8 | Verify valid token | Verification succeeds |
+| 9 | Blacklist refresh token | Token blacklisted |
+| 10 | Reuse blacklisted refresh token | Request rejected |
+| 11 | Perform JWT logout | Refresh token blacklisted |
+| 12 | Reuse refresh token after logout | Request rejected |
+
+---
+
+# PART K — PRACTICE EXERCISES
+
+## 30. Practical Exercises
+
+Implement and test the following:
+
+1. Install Simple JWT.
+2. Configure JWT authentication in `settings.py`.
+3. Set the access-token lifetime to 5 minutes.
+4. Set the refresh-token lifetime to 1 day.
+5. Register the token endpoints.
+6. Obtain an access token and refresh token.
+7. Create a protected endpoint.
+8. Access the protected endpoint without a token.
+9. Access the same endpoint with a valid access token.
+10. Allow the access token to expire.
+11. Use the refresh token to obtain new tokens.
+12. Verify a valid token.
+13. Install and configure the blacklist application.
+14. Blacklist a refresh token.
+15. Attempt to reuse the blacklisted refresh token.
+16. Implement the JWT logout endpoint.
+17. Test the complete logout process.
+
+## 31. Knowledge Review
+
+1. What does JWT stand for?
+2. What are the three components of a JWT?
+3. What is the purpose of the JWT signature?
+4. Is a JWT payload encrypted by default?
+5. What is the difference between an access token and a refresh token?
+6. Why should access tokens have a shorter lifetime?
+7. Why is a refresh token not normally used to access protected resources?
+8. What does `JWTAuthentication` do in DRF?
+9. What happens when an access token expires?
+10. What is refresh-token rotation?
+11. What is token blacklisting?
+12. Why does deleting a JWT from the client not necessarily invalidate it?
+13. What is the difference between session logout and JWT logout?
+14. Why must refresh tokens be protected carefully?
+15. How does JWT support cross-platform applications?
+
+---
+
+# 32. Lesson Summary
+
+In this lesson, we covered:
+
+- JWT fundamentals.
+- Stateless access-token verification.
+- The structure of a JSON Web Token.
+- Header, payload and signature.
+- Access tokens and refresh tokens.
+- JWT in cross-platform applications.
+- Installing Django REST Framework Simple JWT.
+- Configuring authentication and token lifetimes.
+- Generating tokens.
+- Protecting endpoints.
+- Refreshing expired access tokens.
+- Verifying tokens.
+- Refresh-token rotation.
+- Token blacklisting.
+- JWT logout.
+- Secure token storage.
+- JWT security considerations.
+- Practical testing of the authentication flow.
+
+## NEXT TOPIC — 14.9 USER PROFILE API
+
+We will build:
+
+- `GET /api/auth/profile/` — retrieve the authenticated user's profile.
+- `PUT /api/auth/profile/` — update the user's profile.
+- `PATCH /api/auth/profile/` — partially update the user's profile.
+
+We will also cover:
+
+- Django User model and profile data.
+- One-to-One relationships.
+- UserProfile model.
+- UserProfileSerializer.
+- Protecting profile endpoints.
+- Ensuring users can only access and update their own profiles.
+- Testing the endpoints.
+
+The goal is to build a proper user profile management feature on top of the authentication system we have developed.

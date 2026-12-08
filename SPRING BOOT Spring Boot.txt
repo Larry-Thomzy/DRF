@@ -57,3 +57,14 @@ NOTE: To run your springboot application
 FOR LINUX & MAC: ./mvnw spring-boot:run
 FOR WINDOWS: mvnw.cmd spring-boot:run
 
+SPRING CONTROLLER
+A Spring Controller is a class that handles incoming HTTP requests, routes them to the appropriate method, and returns a response. its the entry point of the web layer in Spring Boot's MVC architecture.
+
+BASICS OF SPRING MVC
+MVC stands for 'MODEL', 'VIEW', 'CONTROLLER'
+
+MODEL: Application Data, Business Logic, Connected to the Database DATA + LOGIC
+
+VIEW: Responsioble for delivering what user sees (HTML,CSS,JS) It can be static files or dynamically generated using tools like thymeleaf
+
+CONTROLLER: Handles Incoming request from the user interacts with the model to get data & tells view what to display/return
